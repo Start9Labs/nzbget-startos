@@ -1,6 +1,7 @@
 import { posix } from 'node:path'
 import type { z } from '@start9labs/start-sdk'
 import type { credentialsShape } from './fileModels/credentials'
+import type { storeJson } from './fileModels/store.json'
 
 export const uiPort = 6789
 export const uiHostId = 'ui-multi'
@@ -11,11 +12,53 @@ export const storageMountpoints = {
   nextexplorer: '/mnt/nextexplorer',
 } as const
 
-export function completedDownloadPath(
-  storage: keyof typeof storageMountpoints,
-  subfolder: string,
-) {
-  return `${storageMountpoints[storage]}/${subfolder}/completed`
+/**
+ * Where every granted shared volume is mounted. qBittorrent and the Arr
+ * packages mount each volume at the same path and import by the path NZBGet
+ * reports, so this must never change.
+ */
+export const sharedVolumePath = (name: string) => `/mnt/volumes/${name}`
+
+/** Where a revoked volume's recorded paths point until it is granted again. */
+const detachedVolumePath = (id: string) => `/dev/null/shared-volumes/${id}`
+
+/**
+ * Old-to-new path prefixes that move recorded paths from the names they were
+ * synchronized under to the current grants, both keyed by volume id.
+ */
+export function renamedVolumePaths(
+  known: Record<string, string>,
+  desired: Record<string, string>,
+): Record<string, string> {
+  const path = (id: string, name: string | undefined) =>
+    name === undefined ? detachedVolumePath(id) : sharedVolumePath(name)
+  const ids = new Set([...Object.keys(known), ...Object.keys(desired)])
+  return Object.fromEntries(
+    [...ids]
+      .filter((id) => known[id] !== desired[id])
+      .map((id) => [path(id, known[id]), path(id, desired[id])]),
+  )
+}
+
+type DownloadLocation = Pick<
+  ReturnType<typeof storeJson.validate>,
+  'storage' | 'subfolder' | 'sharedVolumeId'
+>
+
+/**
+ * The completed-download root inside a file manager's volume, valid with it
+ * mounted at `storageMountpoints`. Null for a shared volume or no selection.
+ */
+export function completedDownloadPath(store: DownloadLocation | null) {
+  if (store?.storage !== 'filebrowser' && store?.storage !== 'nextexplorer')
+    return null
+  return `${storageMountpoints[store.storage]}/${store.subfolder}/completed`
+}
+
+/** The completed-download root on the chosen shared volume, by volume id. */
+export function completedSharedVolume(store: DownloadLocation | null) {
+  if (store?.storage !== 'volume' || !store.sharedVolumeId) return null
+  return { id: store.sharedVolumeId, subpath: `${store.subfolder}/completed` }
 }
 
 export function validSubfolder(path: string) {
@@ -110,11 +153,12 @@ export function downloadClientAddressFields(address: string) {
   return { host, port: Number(port), useSsl: false }
 }
 
+// A CIFS shared volume refuses chown, leaving its directories open to all.
 export const prepareScript = `
 for directory do
   if [ ! -d "$directory" ]; then
     mkdir -p -- "$directory"
-    chown 1000:1000 -- "$directory"
+    chown 1000:1000 -- "$directory" 2>/dev/null || true
   fi
 done
 `
