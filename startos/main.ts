@@ -111,7 +111,9 @@ export const main = sdk.setupMain(async ({ effects }) => {
         names: unavailable.map((v) => v.name).join(', '),
       }),
     )
-  const mountStatus = unavailable.length ? 'failure' : 'success'
+  const mountStatus = unavailable.length
+    ? ('failure' as const)
+    : ('success' as const)
   const sharedVolumesCheck = () =>
     grants.length
       ? {

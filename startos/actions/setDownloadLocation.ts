@@ -43,7 +43,9 @@ export const setDownloadLocation = sdk.Action.withInput(
                 .filter((v) => v.readonly || !validNzbgetVolumeName(v.name))
                 .map((v) => v.id)
               const preferred = current
-                ? grants.find((v) => v.id === current && !disabled.includes(v.id))
+                ? grants.find(
+                    (v) => v.id === current && !disabled.includes(v.id),
+                  )
                 : grants.find((v) => !disabled.includes(v.id))
               return {
                 name: i18n('Shared Volume'),
