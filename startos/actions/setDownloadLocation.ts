@@ -1,7 +1,7 @@
 import { defaultSubfolder, storeJson } from '../fileModels/store.json'
 import { i18n } from '../i18n'
 import { sdk } from '../sdk'
-import { validSubfolder } from '../utils'
+import { validNzbgetVolumeName, validSubfolder } from '../utils'
 
 const { InputSpec, Value, Variants } = sdk
 
@@ -20,7 +20,7 @@ export const setDownloadLocation = sdk.Action.withInput(
       'Choose shared storage for downloads: a StartOS shared volume, FileBrowser Quantum or NextExplorer. NextExplorer paths begin with a location, such as Files.',
     ),
     warning: i18n(
-      'Restarts NZBGet without moving files. Finish or remove queued downloads before changing storage.',
+      'Restarts NZBGet without moving files. Finish or remove queued downloads before changing where complete or unfinished downloads are stored.',
     ),
     allowedStatuses: 'any',
     group: null,
@@ -39,23 +39,21 @@ export const setDownloadLocation = sdk.Action.withInput(
               const current = await storeJson
                 .read((s) => s.sharedVolumeId)
                 .once()
-              const writable = grants.filter((v) => !v.readonly)
+              const disabled = grants
+                .filter((v) => v.readonly || !validNzbgetVolumeName(v.name))
+                .map((v) => v.id)
+              const preferred = current
+                ? grants.find((v) => v.id === current && !disabled.includes(v.id))
+                : grants.find((v) => !disabled.includes(v.id))
               return {
                 name: i18n('Shared Volume'),
                 description: i18n(
-                  'Only volumes NZBGet has read/write access to can be chosen; give it access under Shared Volumes in StartOS.',
+                  'Choose a volume with read/write access and a name without backslashes, line breaks or variable syntax. Manage names and grants under Shared Volumes in StartOS.',
                 ),
-                default:
-                  (writable.find((v) => v.id === current) ?? writable[0])?.id ??
-                  null,
-                values: Object.fromEntries(
-                  grants.map((v) => [
-                    v.id,
-                    v.readonly ? `${v.name} (${i18n('read-only')})` : v.name,
-                  ]),
-                ),
+                default: preferred?.id ?? null,
+                values: Object.fromEntries(grants.map((v) => [v.id, v.name])),
                 disabled: grants.length
-                  ? grants.filter((v) => v.readonly).map((v) => v.id)
+                  ? disabled
                   : i18n(
                       'NZBGet has no access to a shared volume yet. Give it access under Shared Volumes in StartOS, then run this action again.',
                     ),
@@ -125,6 +123,13 @@ export const setDownloadLocation = sdk.Action.withInput(
       throw new Error(
         i18n(
           'NZBGet needs read/write access to that shared volume. Change its access under Shared Volumes in StartOS, then run this action again.',
+        ),
+      )
+    if (!validNzbgetVolumeName(grant.name))
+      throw new Error(
+        i18n(
+          'NZBGet cannot use the name ${name} in a download path. Rename the volume or choose another location.',
+          { name: grant.name },
         ),
       )
     return storeJson.merge(effects, {

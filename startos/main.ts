@@ -6,12 +6,15 @@ import { i18n } from './i18n'
 import { sdk } from './sdk'
 import {
   adminUsername,
+  completedPath,
   integrationUsername,
+  nzbgetUser,
   prepareScript,
   renamedVolumePaths,
   sharedVolumePath,
   storageMountpoints,
   uiPort,
+  validNzbgetVolumeName,
   validSubfolder,
 } from './utils'
 
@@ -83,8 +86,8 @@ export const main = sdk.setupMain(async ({ effects }) => {
     'nzbget-sub',
   )
 
-  // Granting, revoking, renaming or changing a volume re-runs main.
   const grants = await sdk.getSharedVolumes(effects).const()
+  const mounted: typeof grants = []
   const unavailable: typeof grants = []
   for (const volume of grants) {
     const outcome = await sub.tryMountSharedVolume({
@@ -93,38 +96,39 @@ export const main = sdk.setupMain(async ({ effects }) => {
       readonly: volume.readonly,
     })
     if (outcome.kind === 'unavailable') unavailable.push(volume)
+    else mounted.push(volume)
   }
+  const messages: string[] = []
+  if (mounted.length)
+    messages.push(
+      i18n('Available under /mnt/volumes: ${names}', {
+        names: mounted.map((v) => v.name).join(', '),
+      }),
+    )
+  if (unavailable.length)
+    messages.push(
+      i18n('Not available: ${names}', {
+        names: unavailable.map((v) => v.name).join(', '),
+      }),
+    )
+  const mountStatus = unavailable.length ? 'failure' : 'success'
   const sharedVolumesCheck = () =>
     grants.length
       ? {
           ready: {
             display: i18n('Shared Volumes'),
-            // Decided when the volumes were mounted.
             gracePeriod: 0,
-            trigger: async function* () {
-              yield
-            },
-            fn: () =>
-              unavailable.length
-                ? {
-                    result: 'failure' as const,
-                    message: i18n('Not available: ${names}', {
-                      names: unavailable.map((v) => v.name).join(', '),
-                    }),
-                  }
-                : {
-                    result: 'success' as const,
-                    message: i18n('Available under /mnt/volumes: ${names}', {
-                      names: grants.map((v) => v.name).join(', '),
-                    }),
-                  },
+            trigger: sdk.trigger.onceTrigger,
+            fn: () => ({
+              result: mountStatus,
+              message: messages.join('; '),
+            }),
           },
           requires: [],
         }
       : null
 
-  // Without a writable download volume NZBGet must not start: it would
-  // create its directories on the container's ephemeral filesystem.
+  // NZBGet must not start without its writable download volume mounted.
   const grant = grants.find((v) => v.id === store.sharedVolumeId)
   if (store.storage === 'volume') {
     const problem = !grant
@@ -136,21 +140,24 @@ export const main = sdk.setupMain(async ({ effects }) => {
             'NZBGet has read-only access to ${name}, so it is not running. Change the access to read/write in StartOS, or run Set Download Location to choose another place.',
             { name: grant.name },
           )
-        : unavailable.includes(grant)
+        : !mounted.includes(grant)
           ? i18n(
               '${name} is not available, so NZBGet is not running. It starts once the volume is available again.',
               { name: grant.name },
             )
-          : null
+          : !validNzbgetVolumeName(grant.name)
+            ? i18n(
+                'NZBGet cannot use the name ${name} in a download path. Rename the volume or choose another location.',
+                { name: grant.name },
+              )
+            : null
     if (problem)
       return sdk.Daemons.of(effects)
         .addHealthCheck('download-location', {
           ready: {
             display: i18n('Download Location'),
             gracePeriod: 0,
-            trigger: async function* () {
-              yield
-            },
+            trigger: sdk.trigger.onceTrigger,
             fn: () => ({ result: 'failure', message: problem }),
           },
           requires: [],
@@ -158,17 +165,19 @@ export const main = sdk.setupMain(async ({ effects }) => {
         .addHealthCheck('shared-volumes', sharedVolumesCheck)
   }
 
-  const directory =
+  const mountpoint =
     store.storage === 'volume'
-      ? `${sharedVolumePath(grant!.name)}/${store.subfolder}`
-      : `${storageMountpoints[store.storage]}/${store.subfolder}`
+      ? sharedVolumePath(grant!.name)
+      : storageMountpoints[store.storage]
+  const directory = `${mountpoint}/${store.subfolder}`
+  const destDir = completedPath(mountpoint, store.subfolder)
   const interDir =
     store.storage === 'volume' && store.incompleteOnLocal
       ? '/config/intermediate'
       : `${directory}/intermediate`
   await nzbgetConf.merge(effects, {
     MainDir: '/config',
-    DestDir: `${directory}/completed`,
+    DestDir: destDir,
     InterDir: interDir,
     QueueDir: '/config/queue',
     NzbDir: '/config/nzb',
@@ -193,36 +202,55 @@ export const main = sdk.setupMain(async ({ effects }) => {
     .addOneshot('volume-paths', {
       subcontainer: sub,
       exec: {
-        fn: async (subcontainer) => {
+        fn: async (subcontainer, abort) => {
           let known =
             (await storeJson.read((s) => s.sharedVolumeNames).once()) ?? {}
           const desired = Object.fromEntries(
-            grants.map(({ id, name }) => [id, name]),
+            grants
+              .filter(({ name }) => validNzbgetVolumeName(name))
+              .map(({ id, name }) => [id, name]),
           )
           while (true) {
+            const config = await nzbgetConf.read().once()
+            abort.throwIfAborted()
             const { stdout } = await subcontainer.execFail(
-              [
-                'python3',
-                '/assets/rename-volume-paths.py',
-                JSON.stringify({
+              ['python3', '/assets/rename-volume-paths.py'],
+              {
+                user: 'root',
+                abort,
+                timeout: null,
+                input: JSON.stringify({
                   known,
                   names: desired,
                   renames: renamedVolumePaths(known, desired),
+                  config,
                 }),
-              ],
-              { user: 'root' },
+              },
             )
             const result: {
               names: Record<string, string>
+              config: Record<string, [from: string, to: string]>
               done: boolean
               message: string
             } = JSON.parse(String(stdout))
-            if (result.message) console.info(result.message)
+            const changes = Object.entries(result.config)
+            if (changes.length)
+              await nzbgetConf.update(effects, (current) => {
+                abort.throwIfAborted()
+                if (!current) throw new Error('Missing NZBGet configuration')
+                // Replays preserve settings no longer at their recorded values.
+                const next = { ...current }
+                for (const [key, [from, to]] of changes)
+                  if (next[key] === from) next[key] = to
+                return next
+              })
             if (JSON.stringify(result.names) !== JSON.stringify(known))
-              // A merge would keep revoked volumes' names.
-              await storeJson.update(effects, (s) =>
-                s ? { ...s, sharedVolumeNames: result.names } : null,
-              )
+              await storeJson.update(effects, (s) => {
+                abort.throwIfAborted()
+                if (!s) throw new Error('Missing NZBGet settings')
+                return { ...s, sharedVolumeNames: result.names }
+              })
+            if (result.message) console.info(result.message)
             known = result.names
             if (result.done) return null
           }
@@ -238,13 +266,13 @@ export const main = sdk.setupMain(async ({ effects }) => {
           '-ec',
           prepareScript,
           'prepare',
+          directory,
+          '/config/scripts',
           '/config/queue',
           '/config/nzb',
           '/config/tmp',
-          '/config/scripts',
           '/config/log',
-          directory,
-          `${directory}/completed`,
+          destDir,
           interDir,
         ],
       },
@@ -255,8 +283,8 @@ export const main = sdk.setupMain(async ({ effects }) => {
       exec: {
         command: sdk.useEntrypoint(),
         env: {
-          PUID: '1000',
-          PGID: '1000',
+          PUID: nzbgetUser.uid,
+          PGID: nzbgetUser.gid,
           TZ: 'Etc/UTC',
           NZBGET_USER: adminUsername,
           NZBGET_PASS: password,

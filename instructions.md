@@ -31,17 +31,17 @@ Use **Disconnect NZBGet** in an application to remove only its managed `NZBGet (
 Every shared volume you give NZBGet access to appears inside it at `/mnt/volumes/<volume name>`, for example as a category destination. Read/write access lets NZBGet create, change and delete any file on that volume; read-only access lets it only read.
 
 - **Keep Unfinished Downloads on Local Storage** in **Set Download Location** assembles and unpacks downloads in NZBGet's own storage and moves each finished download to the shared volume, which suits slow or external drives. NZBGet's storage then needs room for everything in progress.
-- **Renaming a volume** restarts NZBGet, and the paths of queued and finished downloads and of categories follow the new name.
-- If the download volume's access is removed or made read-only, or the volume is offline, NZBGet does not run and its **Download Location** check says why. It starts again once access or the volume returns, or after you choose another location.
+- **Renaming a volume** restarts NZBGet. The paths of queued and finished downloads and the category folders follow the new name. Use a name without backslashes, line breaks, or `${`. If you use the **RequiredDir** setting for that volume, also avoid commas and semicolons.
+- If the download volume is revoked, read-only, offline, or has a name NZBGet cannot use, **Download Location** explains why NZBGet did not start. Fix the problem in StartOS or pick another download location. **Shared Volumes** reports which grants mounted and which are unavailable.
 
 ## Password and storage changes
 
 **Set Admin Password** also resets your password and restarts NZBGet. Arr connection credentials are separate and remain valid.
 
-**Set Download Location** restarts NZBGet but does not move files. Finish or remove queued downloads before changing storage. Do not change the managed authentication, listener or directory settings inside NZBGet; use the StartOS actions instead.
+**Set Download Location** restarts NZBGet but does not move files. Finish or remove queued downloads before changing the folder or volume, or turning local storage for unfinished downloads on or off. Do not change the managed authentication, listener or directory settings inside NZBGet; use the StartOS actions instead.
 
 ## Backups
 
-NZBGet backups include settings, credentials and queue state, but not downloaded media. Back up the selected file manager too. A shared volume is never part of NZBGet's backup; select it in the StartOS backup itself. A restored shared volume is a new volume: give NZBGet access to it and run **Set Download Location** again. After restoring, missing partial downloads may need to be restarted.
+NZBGet backups include settings, credentials and queue state, but not downloaded media. Back up the selected file manager too. A shared volume is never part of NZBGet's backup; select it in the StartOS backup itself. A restored shared volume is a new volume: give NZBGet access to it and run **Set Download Location** again. Existing queue entries do not automatically follow the restored copy. Retry unfinished downloads that still refer to the original volume.
 
 If you publish the interface through a tunnel to hide your home IP, send NZBGet's outbound traffic through that tunnel too; otherwise news servers and sites it fetches NZBs from still see your home IP. No change is needed when the tunnel is only for reachability.

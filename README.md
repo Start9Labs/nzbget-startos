@@ -28,7 +28,7 @@
 
 ## Image and Container Runtime
 
-A thin wrapper around upstream `nzbgetcom/nzbget` runs in `nzbget-sub` on x86_64 and aarch64. The root `Dockerfile` upgrades Alpine's `ca-certificates-bundle` and copies the system trust bundle over NZBGet's private default `${AppDir}/cacert.pem`, failing the build if that file is empty or retains the compromised emSign ECC Root CA - G3. The layer is temporary until upstream's own bundle excludes that root. TLS verification is enabled by default; a `CertStore` set to another path is left to the user. The upstream entrypoint drops privileges to uid/gid 1000. A `volume-paths` oneshot moves recorded shared-volume paths (see below), then a `prepare` oneshot creates missing download directories without changing existing shared-directory permissions. Both run as root before NZBGet starts.
+A thin wrapper around upstream `nzbgetcom/nzbget` runs in `nzbget-sub` on x86_64 and aarch64. The root `Dockerfile` upgrades Alpine's `ca-certificates-bundle` and copies the system trust bundle over NZBGet's private default `${AppDir}/cacert.pem`, failing the build if that file is empty or retains the compromised emSign ECC Root CA - G3. The layer is temporary until upstream's own bundle excludes that root. TLS verification is enabled by default; a `CertStore` set to another path is left to the user. The upstream entrypoint drops privileges to uid/gid 1000. A `volume-paths` oneshot moves recorded shared-volume paths (see below), then a `prepare` oneshot creates missing directories and checks write access as the NZBGet user. It does not change existing shared-directory permissions.
 
 ## Volume and Data Layout
 
@@ -50,7 +50,9 @@ The selected storage holds `<subfolder>/completed` (`DestDir`) and `<subfolder>/
 
 The manifest declares `sharedVolumes: true`, which requires StartOS 0.4.3. Every volume granted to NZBGet is mounted at `/mnt/volumes/<volume name>`, whether or not it is the download location; an offline one is skipped and mounted as an inaccessible placeholder. Grants are read with `getSharedVolumes(...).const()`, so granting, revoking, renaming, changing access, or a volume going offline or coming back restarts NZBGet. A read/write grant lets NZBGet create, overwrite and delete files anywhere on the volume, including through post-processing extensions and category destinations the user sets; a read-only grant lets it only read. On a network (CIFS) volume files cannot be chowned and appear owned by `nobody` with open permissions.
 
-**Renames.** The mount path carries the volume's name, and NZBGet records absolute paths: each queued and history item's destination (`DestDir`, `FinalDir`) in its diskstate under `/config/queue`, file output paths there, and user-set paths such as `CategoryN.DestDir` in `nzbget.conf`. `store.json` keeps `sharedVolumeNames`, the name last synchronized into those paths for each volume id. Before NZBGet starts, the `volume-paths` oneshot runs `rename-volume-paths.py`, which rewrites the old prefix to the new one at the start of each diskstate line and each `nzbget.conf` value, leaving `DestDir` and `InterDir` (set by the package) and message logs alone. No file on the volume is touched. A revoked volume's paths move to the unusable prefix `/dev/null/shared-volumes/<id>`, so another volume granted under the same name never inherits them; granting the same volume again restores them under its current name. The script stages every rewritten file, commits a journal at `/config/.volume-rename.json`, then replaces the files; an interrupted batch is replayed from the journal before a new one starts.
+**Renames.** NZBGet records absolute paths in its queue and history diskstate under `/config/queue` and in settings such as `CategoryN.DestDir` and `RequiredDir`. Before NZBGet starts, `volume-paths` rewrites canonical `/mnt/volumes/<name>` prefixes there without touching shared files. It uses `sharedVolumeNames` in `store.json` to identify the volume by ID, not by its current name. If access is revoked or a name cannot be used in NZBGet's path settings, recorded paths move to `/dev/null/shared-volumes/<id>`. Only the same ID with a compatible name can reclaim them. Names with backslashes, line breaks, or `${` cannot be used as literal NZBGet paths; paths in `RequiredDir` also require names without commas or semicolons.
+
+The oneshot commits `/config/.volume-rename.json` after the staged diskstate files are durable. The journal records old and new values for the affected config options, not a copy of the config. Replay updates only paths still at their recorded old values, leaving current download settings and passwords alone. The names checkpoint advances after both diskstate and config are durable.
 
 ## File Models
 
@@ -76,7 +78,7 @@ Critical prompts require an admin password and shared storage. Installation seed
 
 Password generation stores and returns a copyable credential. Repetition deliberately rotates it and restarts NZBGet; wait for readiness before logging in. The restricted integration password is unchanged.
 
-**Set Download Location** chooses a shared volume, FileBrowser Quantum or NextExplorer, and a folder. Shared volume choices are the volumes granted to NZBGet, listed by name and stored by id; read-only grants are listed but disabled, and with no grant the field is disabled with a pointer to StartOS's Shared Volumes controls. The action re-checks the grant when it runs and fails unless it is read/write. Storage selection restarts the service without moving or deleting existing files. Repeating the same selection is safe. Changing it while downloads are queued can leave paths referring to the old location; finish or remove queued work first.
+**Set Download Location** chooses a shared volume, FileBrowser Quantum or NextExplorer, and a folder. The shared volume choices show the granted volumes by name and store the selection by ID. The action requires a read/write grant and a name NZBGet can use as a path. With no grant the field points to StartOS's Shared Volumes controls. Changing either the download location or the local staging setting restarts the service without moving files. Finish or remove queued work before changing either.
 
 ## Tasks
 
@@ -87,16 +89,16 @@ A critical password prompt appears while the configured admin password is empty.
 | Check | Displayed | Meaning |
 | --- | --- | --- |
 | `primary` | Web Interface | Authenticated JSON-RPC `status` succeeds |
-| `download-location` | Download Location | Replaces every daemon when the chosen shared volume is revoked, read-only or offline; always failing, naming the cause |
-| `shared-volumes` | Shared Volumes | While any volume is granted: names the mounted volumes, or fails naming the offline ones |
+| `download-location` | Download Location | Fails when the chosen shared volume is revoked, read-only, offline or has a name NZBGet cannot use |
+| `shared-volumes` | Shared Volumes | Names mounted and unavailable volumes separately; fails if any granted volume is unavailable |
 
-**NZBGet does not start without its download volume.** Otherwise it would create its directories on the container's ephemeral filesystem or fail against the read-only placeholder. Restoring read/write access, the volume coming back, or choosing another location restarts it normally. Another granted volume being offline fails only `shared-volumes`.
+**NZBGet does not start without a writable mount for its chosen download volume.** Restore read/write access, bring the volume back online, fix its name, or choose another location. An offline grant other than the download volume does not block startup.
 
 The `primary` check calls authenticated JSON-RPC `status` with the SDK default grace period. Failure means the server is unavailable or authentication failed; inspect startup logs and storage permissions. Success does not establish news-server connectivity or successful acquisition.
 
 ## Backups and Restore
 
-StartOS stops NZBGet and copies `main` and `startos`; temporary files and logs are excluded. Configuration, queue, source NZBs, scripts and both passwords survive. The derived public export is not backed up. Shared downloads are not captured: back up the selected file manager separately. A shared volume is its own item in a StartOS backup and is never part of this service's; a restored volume is a new volume with a new id and no grants, so grant it to NZBGet and run Set Download Location again. With **Keep Unfinished Downloads on Local Storage**, partial downloads in `/config/intermediate` are in this backup. Restored queue entries require their corresponding shared files, or must be retried.
+StartOS stops NZBGet and copies `main` and `startos`; temporary files and logs are excluded. Configuration, queue, source NZBs, scripts and both passwords survive. The derived public export is not backed up. Shared downloads are not captured: back up the selected file manager separately. A shared volume is its own item in a StartOS backup and is never part of this service's; a restored volume is a new volume with a new id and no grants, so grant it to NZBGet and run Set Download Location again. With **Keep Unfinished Downloads on Local Storage**, partial downloads in `/config/intermediate` are in this backup. Selecting a restored copy does not reattach queue and history paths to the new ID.
 
 ## Limitations and Differences
 
@@ -106,7 +108,7 @@ StartOS stops NZBGet and copies `main` and `startos`; temporary files and logs a
 4. Package-owned connection, authentication and path settings override conflicting UI edits at startup. Other upstream settings remain configurable in the UI.
 5. No riscv64 image is supplied, and downgrades are not declared safe.
 6. Shared volumes need StartOS 0.4.3 or later, which this package requires.
-7. A rename rewrites paths NZBGet itself recorded. Paths stored by extensions in their own files are not rewritten.
+7. Volume renames follow diskstate and native file and directory settings, not extension settings or commands.
 
 ## Quick Reference for AI Consumers
 

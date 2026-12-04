@@ -50,16 +50,16 @@ export const seedFiles = sdk.setupOnInit(async (effects) => {
       { allowWriteAfterConst: true },
     )
   }
-  const downloadPath = await storeJson
-    .read(completedDownloadPath)
-    .const(effects)
-  const sharedVolume = await storeJson
-    .read(completedSharedVolume)
+  const location = await storeJson
+    .read((s) => ({
+      downloadPath: completedDownloadPath(s),
+      sharedVolume: completedSharedVolume(s),
+    }))
     .const(effects)
   await credentialsFile.write(effects, {
     username: integrationUsername,
     password,
-    downloadPath,
-    sharedVolume,
+    downloadPath: location?.downloadPath ?? null,
+    sharedVolume: location?.sharedVolume ?? null,
   })
 })
