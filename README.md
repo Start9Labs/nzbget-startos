@@ -37,12 +37,12 @@ Private queue and configuration state is separate from downloaded media and expo
 | Volume | Mount | Contents |
 | --- | --- | --- |
 | `main` | `/config` | `nzbget.conf`, queue, NZBs, scripts, temporary files and logs |
-| `startos` | Unmounted | `store.json` holding storage selection and integration password |
+| `startos` | `/state` in `volume-paths-sub` only | `store.json` and the volume rename journal |
 | `public` | Unmounted | `credentials.json` for dependent services |
 | FileBrowser Quantum `data` | `/mnt/filebrowser`, read-write | Downloads when selected |
 | NextExplorer `data` | `/mnt/nextexplorer`, read-write | Downloads beneath a selected location |
 | Each granted shared volume | `/mnt/volumes/<volume name>`, read-only or read-write as granted | Downloads when selected; any other files the user shares |
-| Package assets | `/assets`, read-only | `rename-volume-paths.py` |
+| Package assets | `/assets` in `volume-paths-sub`, read-only | `rename-volume-paths.py` |
 
 The selected storage holds `<subfolder>/completed` (`DestDir`) and `<subfolder>/intermediate` (`InterDir`). With a shared volume and **Keep Unfinished Downloads on Local Storage**, `InterDir` is `/config/intermediate` on `main` instead: NZBGet assembles, repairs and unpacks there and moves the finished files to the volume, which onto another filesystem is a sequential copy. Mount paths match qBittorrent and the Arr services, so they import by the path NZBGet reports with no remote path mapping.
 
@@ -52,7 +52,7 @@ The manifest declares `sharedVolumes: true`, which requires StartOS 0.4.3. Every
 
 **Renames.** NZBGet records absolute paths in its queue and history diskstate under `/config/queue` and in settings such as `CategoryN.DestDir` and `RequiredDir`. Before NZBGet starts, `volume-paths` rewrites canonical `/mnt/volumes/<name>` prefixes there without touching shared files. It uses `sharedVolumeNames` in `store.json` to identify the volume by ID, not by its current name. If access is revoked or a name cannot be used in NZBGet's path settings, recorded paths move to `/dev/null/shared-volumes/<id>`. Only the same ID with a compatible name can reclaim them. Names with backslashes, line breaks, or `${` cannot be used as literal NZBGet paths; paths in `RequiredDir` also require names without commas or semicolons.
 
-The oneshot commits `/config/.volume-rename.json` after the staged diskstate files are durable. The journal records old and new values for the affected config options, not a copy of the config. Replay updates only paths still at their recorded old values, leaving current download settings and passwords alone. The names checkpoint advances after both diskstate and config are durable.
+The oneshot commits `startos/.volume-rename.json` after the staged diskstate files are durable. Its subcontainer sees the queue and the private journal, but no shared volumes. The NZBGet daemon does not mount the journal volume. The journal records old and new values for the affected config options, not a copy of the config. Replay updates only paths still at their recorded old values, leaving current download settings and passwords alone. The names checkpoint advances after both diskstate and config are durable.
 
 ## File Models
 
@@ -118,10 +118,10 @@ The package surface is summarized below.
 package_id: nzbget
 image: nzbgetcom/nzbget # temporary CA-store layer in ./Dockerfile
 architectures: [x86_64, aarch64]
-subcontainers: [nzbget-sub]
+subcontainers: [nzbget-sub, volume-paths-sub]
 volumes:
   main: /config
-  startos: unmounted
+  startos: /state in volume-paths-sub only
   public: unmounted
 file_models: [main/nzbget.conf, startos/store.json, public/credentials.json]
 startos_managed_env_vars: [PUID, PGID, TZ, NZBGET_USER, NZBGET_PASS]

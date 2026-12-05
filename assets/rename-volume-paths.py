@@ -12,7 +12,7 @@ import stat
 import sys
 
 QUEUE = "/config/queue"
-JOURNAL = "/config/.volume-rename.json"
+JOURNAL = "/state/.volume-rename.json"
 SUFFIX = ".volume-rename"
 QUEUE_PATH_FILES = re.compile(r"(?:queue|history|progress|files)(?:\.new)?|[0-9]+")
 PATH_OPTIONS = {
@@ -89,7 +89,7 @@ def candidates():
                 if QUEUE_PATH_FILES.fullmatch(entry.name) and entry.is_file(
                     follow_symlinks=False
                 ):
-                    yield entry.path
+                    yield entry.name
 
 
 def fsync_dir(path):
@@ -111,9 +111,17 @@ def stage(path, data):
 
 
 def commit(files):
-    for path in files:
-        if os.path.exists(path + SUFFIX):
-            os.replace(path + SUFFIX, path)
+    if any(not QUEUE_PATH_FILES.fullmatch(name) for name in files):
+        raise ValueError("Invalid queue filename in the volume rename journal")
+    for name in files:
+        path = os.path.join(QUEUE, name)
+        try:
+            attrs = os.lstat(path + SUFFIX)
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(attrs.st_mode):
+            raise ValueError("Invalid staged file in the volume rename journal")
+        os.replace(path + SUFFIX, path)
     if files:
         fsync_dir(QUEUE)
 
@@ -128,6 +136,9 @@ def respond(names, done, message="", config=None):
     sys.exit(0)
 
 
+if os.path.islink(QUEUE):
+    raise ValueError("The NZBGet queue directory must not be a symbolic link")
+
 if os.path.exists(JOURNAL):
     with open(JOURNAL) as f:
         journal = json.load(f)
@@ -139,21 +150,24 @@ if os.path.exists(JOURNAL):
     os.remove(JOURNAL)
     fsync_dir(os.path.dirname(JOURNAL))
 
-for path in candidates():
-    if os.path.lexists(path + SUFFIX):
-        os.remove(path + SUFFIX)
+queue_files = list(candidates())
+for name in queue_files:
+    staged = os.path.join(QUEUE, name + SUFFIX)
+    if os.path.lexists(staged):
+        os.remove(staged)
 
 if not RENAMES:
     respond(REQUEST["names"], True)
 
 config = config_changes()
 files = []
-for path in candidates():
+for name in queue_files:
+    path = os.path.join(QUEUE, name)
     with open(path, "rb") as f:
         data = rewrite(f.read())
     if data is not None:
         stage(path, data)
-        files.append(path)
+        files.append(name)
 
 if not files and not config:
     respond(REQUEST["names"], True)

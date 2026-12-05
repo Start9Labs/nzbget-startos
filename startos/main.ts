@@ -54,14 +54,13 @@ export const main = sdk.setupMain(async ({ effects }) => {
   if (!store.integrationPassword)
     throw new Error('Missing integration password')
 
-  let mounts = sdk.Mounts.of()
-    .mountVolume({
-      volumeId: 'main',
-      subpath: null,
-      mountpoint: '/config',
-      readonly: false,
-    })
-    .mountAssets({ subpath: null, mountpoint: '/assets', type: 'directory' })
+  const configMounts = sdk.Mounts.of().mountVolume({
+    volumeId: 'main',
+    subpath: null,
+    mountpoint: '/config',
+    readonly: false,
+  })
+  let mounts = configMounts
   // Shared files keep the same absolute paths in downloaders and importers.
   if (store.storage === 'filebrowser')
     mounts = mounts.mountDependency<typeof filebrowserManifest>({
@@ -202,7 +201,24 @@ export const main = sdk.setupMain(async ({ effects }) => {
 
   return sdk.Daemons.of(effects)
     .addOneshot('volume-paths', {
-      subcontainer: sub,
+      // The NZBGet daemon must not have access to the replay journal.
+      subcontainer: sdk.SubContainer.of(
+        effects,
+        { imageId: 'nzbget' },
+        configMounts
+          .mountVolume({
+            volumeId: 'startos',
+            subpath: null,
+            mountpoint: '/state',
+            readonly: false,
+          })
+          .mountAssets({
+            subpath: null,
+            mountpoint: '/assets',
+            type: 'directory',
+          }),
+        'volume-paths-sub',
+      ),
       exec: {
         fn: async (subcontainer, abort) => {
           let known =
