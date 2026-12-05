@@ -3,7 +3,11 @@ import { credentialsFile } from '../fileModels/credentials'
 import { nzbgetConf } from '../fileModels/nzbget.conf'
 import { storeJson } from '../fileModels/store.json'
 import { sdk } from '../sdk'
-import { completedDownloadPath, integrationUsername } from '../utils'
+import {
+  completedDownloadPath,
+  completedSharedVolume,
+  integrationUsername,
+} from '../utils'
 
 export const seedFiles = sdk.setupOnInit(async (effects) => {
   if (!(await nzbgetConf.read().once())) {
@@ -46,14 +50,16 @@ export const seedFiles = sdk.setupOnInit(async (effects) => {
       { allowWriteAfterConst: true },
     )
   }
-  const storage = await storeJson
-    .read((s) => ({ storage: s.storage, subfolder: s.subfolder }))
+  const location = await storeJson
+    .read((s) => ({
+      downloadPath: completedDownloadPath(s),
+      sharedVolume: completedSharedVolume(s),
+    }))
     .const(effects)
   await credentialsFile.write(effects, {
     username: integrationUsername,
     password,
-    downloadPath: storage?.storage
-      ? completedDownloadPath(storage.storage, storage.subfolder)
-      : null,
+    downloadPath: location?.downloadPath ?? null,
+    sharedVolume: location?.sharedVolume ?? null,
   })
 })
