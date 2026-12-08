@@ -15,7 +15,7 @@ export const seedFiles = sdk.setupOnInit(async (effects) => {
       effects,
       { imageId: 'nzbget' },
       sdk.Mounts.of().mountVolume({
-        volumeId: 'main',
+        volume: sdk.volumes.main,
         subpath: null,
         mountpoint: '/config',
         readonly: false,

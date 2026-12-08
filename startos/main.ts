@@ -55,7 +55,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
     throw new Error('Missing integration password')
 
   const configMounts = sdk.Mounts.of().mountVolume({
-    volumeId: 'main',
+    volume: sdk.volumes.main,
     subpath: null,
     mountpoint: '/config',
     readonly: false,
@@ -207,7 +207,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
         { imageId: 'nzbget' },
         configMounts
           .mountVolume({
-            volumeId: 'startos',
+            volume: sdk.volumes.startos,
             subpath: null,
             mountpoint: '/state',
             readonly: false,
