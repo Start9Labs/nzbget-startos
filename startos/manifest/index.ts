@@ -11,6 +11,7 @@ export const manifest = setupManifest({
   donationUrl: 'https://nzbget.com/donate/',
   description: { short, long },
   volumes: ['main', 'startos', 'public'],
+  sharedVolumes: true,
   images: {
     nzbget: {
       source: {
