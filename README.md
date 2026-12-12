@@ -98,7 +98,7 @@ The `primary` check calls authenticated JSON-RPC `status` with the SDK default g
 
 ## Backups and Restore
 
-StartOS stops NZBGet and copies `main` and `startos`; temporary files and logs are excluded. Configuration, queue, source NZBs, scripts and both passwords survive. The derived public export is not backed up. Shared downloads are not captured: back up the selected file manager separately. A shared volume is its own item in a StartOS backup and is never part of this service's; a restored volume is a new volume with a new id and no grants, so grant it to NZBGet and run Set Download Location again. With **Keep Unfinished Downloads on Local Storage**, partial downloads in `/config/intermediate` are in this backup. Selecting a restored copy does not reattach queue and history paths to the new ID.
+StartOS stops NZBGet and copies `main` and `startos`; temporary files, logs and `/config/intermediate` are excluded. Configuration, queue, source NZBs, scripts and both passwords survive. The derived public export is not backed up. Shared downloads are not captured: back up the selected file manager separately. A shared volume is its own item in a StartOS backup and is never part of this service's; a restored volume is a new volume with a new id and no grants, so grant it to NZBGet and run Set Download Location again. With **Keep Unfinished Downloads on Local Storage**, partial downloads in `/config/intermediate` are not in this backup; `prepare` recreates the empty directory after a restore, and a restored queue entry whose partial files are gone may fail until it is downloaded again from history. Selecting a restored copy does not reattach queue and history paths to the new ID.
 
 ## Limitations and Differences
 

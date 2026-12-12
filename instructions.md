@@ -42,6 +42,6 @@ Every shared volume you give NZBGet access to appears inside it at `/mnt/volumes
 
 ## Backups
 
-NZBGet backups include settings, credentials and queue state, but not downloaded media. Back up the selected file manager too. A shared volume is never part of NZBGet's backup; select it in the StartOS backup itself. A restored shared volume is a new volume: give NZBGet access to it and run **Set Download Location** again. Existing queue entries do not automatically follow the restored copy. Retry unfinished downloads that still refer to the original volume.
+NZBGet backups include settings, credentials and queue state, but not downloaded media. Back up the selected file manager too. A shared volume is never part of NZBGet's backup; select it in the StartOS backup itself. A restored shared volume is a new volume: give NZBGet access to it and run **Set Download Location** again. Existing queue entries do not automatically follow the restored copy. Retry unfinished downloads that still refer to the original volume. With **Keep Unfinished Downloads on Local Storage**, partially downloaded files are not backed up; if an unfinished download fails after a restore, download it again from NZBGet's history.
 
 If you publish the interface through a tunnel to hide your home IP, send NZBGet's outbound traffic through that tunnel too; otherwise news servers and sites it fetches NZBs from still see your home IP. No change is needed when the tunnel is only for reachability.
